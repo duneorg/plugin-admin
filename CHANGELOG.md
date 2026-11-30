@@ -5,6 +5,17 @@ follows [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [5.0.1] — 2026-11-30
+
+Security release. Upgrade together with `@dune/core` 0.37.3 and
+`@dune/plugin-inline-edit` 3.2.0.
+
+### Security
+
+- **Creating or editing MDX pages, and pages with `trusted_html`, needs the admin role** by default, on every route that writes page content, including drafts, history restore, translation and live editing. Configure with `system.content.allow_mdx_format` and `allow_trusted_html`.
+- **Live-editing connections are limited to the page they were opened for.**
+- **`POST /admin/api/dev/apply` needs the `config.update` permission** (admins) for every operation.
+
 ## [5.0.0] — 2026-11-14
 
 Needs `@dune/plugin-api` 1.3 and a core that implements it (0.36 and later; 0.37 for the removed subpaths below to matter). It no longer imports `@dune/core`, so a core release does not force a new version of this plugin.
