@@ -6,6 +6,7 @@ import {
   json,
   requireOwnedPage,
   requirePermission,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   serverError,
   validatePagePath,
@@ -56,6 +57,12 @@ export const handler = {
       }
 
       const sourceBytes = await storage.read(`${contentDir}/${pageIndex.sourcePath}`);
+      const trustDenied = requireTrustedHtmlWrite(
+        ctx,
+        targetPath,
+        new TextDecoder().decode(sourceBytes),
+      );
+      if (trustDenied) return trustDenied;
       await storage.write(`${contentDir}/${targetPath}`, sourceBytes);
       announcePageEvent(ctx, {
         event: "onPageCreate",

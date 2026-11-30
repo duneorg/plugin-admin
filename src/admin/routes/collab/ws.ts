@@ -7,6 +7,7 @@ import type { AdminState } from "../../types.ts";
 import {
   checkPermission,
   requireOwnedPage,
+  requireTrustedHtmlPage,
   requireTsxWrite,
   websocketOriginCheck,
 } from "../api/_utils.ts";
@@ -42,6 +43,8 @@ export const handler = {
     if (tsxDenied) return tsxDenied;
     const ownerDenied = await requireOwnedPage(ctx, docId);
     if (ownerDenied) return ownerDenied;
+    const trustDenied = await requireTrustedHtmlPage(ctx, docId);
+    if (trustDenied) return trustDenied;
     return collab.handleUpgrade(ctx.req, authResult.user);
   },
 };

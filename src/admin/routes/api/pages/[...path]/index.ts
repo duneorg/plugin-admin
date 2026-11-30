@@ -19,6 +19,7 @@ import {
   requireOwnedPage,
   requirePageOwner,
   requirePermission,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   serverError,
   validatePagePath,
@@ -122,6 +123,7 @@ export const handler = {
       const filePath = `${contentDir}/${page.sourcePath}`;
       const existing = await storage.read(filePath);
       let raw = new TextDecoder().decode(existing);
+      const before = raw;
       const existingFmMatch = raw.match(/^---\n([\s\S]*?)\n---/);
       const existingFm = existingFmMatch
         ? (services.security.parseUserYaml(existingFmMatch[1]) as Record<string, unknown> ?? {})
@@ -161,6 +163,8 @@ export const handler = {
         raw = (fmMatch ? fmMatch[0] : "") + content;
       }
 
+      const trustDenied = requireTrustedHtmlWrite(ctx, filePath, before, raw);
+      if (trustDenied) return trustDenied;
       await storage.write(filePath, new TextEncoder().encode(raw));
       await engine.rebuild();
       await maybeGitCommit(filePath, pagePath, undefined, config);

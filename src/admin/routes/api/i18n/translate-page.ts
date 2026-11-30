@@ -6,6 +6,7 @@ import {
   json,
   requireOwnedPage,
   requirePermission,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   serverError,
   validatePagePath,
@@ -108,6 +109,13 @@ export const handler = {
         return json({ error: "Invalid computed target path" }, 400);
       }
 
+      const trustDenied = requireTrustedHtmlWrite(
+        ctx,
+        targetPath,
+        sourceText,
+        translatedFm + translatedBody,
+      );
+      if (trustDenied) return trustDenied;
       await storage.write(
         `${contentDir}/${targetPath}`,
         new TextEncoder().encode(translatedFm + translatedBody),

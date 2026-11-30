@@ -7,6 +7,7 @@ import {
   getClientIp,
   json,
   requirePermission,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   serverError,
   validatePagePath,
@@ -83,6 +84,8 @@ export const handler = {
 
       const contentDir = config.system.content.dir;
       const filePath = `${contentDir}/${pagePath}/default${ext}`;
+      const trustDenied = requireTrustedHtmlWrite(ctx, filePath, fm + "\n" + defaultContent);
+      if (trustDenied) return trustDenied;
       await storage.write(filePath, new TextEncoder().encode(fm + "\n" + defaultContent));
       await engine.rebuild();
 

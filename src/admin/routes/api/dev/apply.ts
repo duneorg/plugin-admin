@@ -8,10 +8,9 @@
  *    in a production-like environment. Protects against accidental exposure
  *    of file-write capabilities in deployed sites.
  *
- * Requires: pages.update for the route and for content ops. `config` and
- * `plugin.install` also need config.update — the same split as the
- * production routes — so turning debug on in a public site does not
- * promote an author/editor to admin.
+ * Requires config.update (admin) for every op. This route writes batches of
+ * arbitrary content and data files, which authors and editors edit through the
+ * page routes instead.
  *
  * Request body:
  * {
@@ -44,6 +43,7 @@ import {
   json,
   requireOwnedPage,
   requirePermission,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   validatePagePath,
 } from "../_utils.ts";
@@ -241,38 +241,28 @@ function validateChange(change: Change): string[] {
   return errors;
 }
 
-/** Apply a single write or frontmatter-patch change. */
-async function applyWrite(
+/** What a write or frontmatter-patch change would put in the file, and what is there now. */
+async function contentChange(
   contentDir: string,
   change: Change & { op: "write" | "frontmatter"; path: string },
-): Promise<void> {
-  const absPath = join(contentDir, change.path);
-  const absDir = absPath.substring(0, absPath.lastIndexOf("/"));
+): Promise<{ before: string | undefined; after: string }> {
+  const before = await Deno.readTextFile(join(contentDir, change.path)).catch((err) => {
+    if (err instanceof Deno.errors.NotFound) return undefined;
+    throw err;
+  });
+  if (change.op === "write") return { before, after: change.content! };
 
-  if (change.op === "write") {
-    await Deno.mkdir(absDir, { recursive: true });
-    await Deno.writeTextFile(absPath, change.content!);
-    return;
-  }
-
-  // op = frontmatter: read existing file, patch frontmatter, write back
-  let existing = "";
-  try {
-    existing = await Deno.readTextFile(absPath);
-  } catch {
-    // File doesn't exist — create minimal markdown with just the frontmatter patch
-    const fm = stringifyYaml(change.patch!).trim();
-    await Deno.mkdir(absDir, { recursive: true });
-    await Deno.writeTextFile(absPath, `---\n${fm}\n---\n`);
-    return;
-  }
+  // op = frontmatter: patch what is there
+  const patch = () => `---\n${stringifyYaml(change.patch!).trim()}\n---\n`;
+  // File doesn't exist — create minimal markdown with just the frontmatter patch
+  if (before === undefined) return { before, after: patch() };
 
   // Parse existing frontmatter
-  if (existing.startsWith("---")) {
-    const end = existing.indexOf("---", 3);
+  if (before.startsWith("---")) {
+    const end = before.indexOf("---", 3);
     if (end !== -1) {
-      const fmText = existing.slice(3, end).trim();
-      const body = existing.slice(end + 3);
+      const fmText = before.slice(3, end).trim();
+      const body = before.slice(end + 3);
       let parsed: Record<string, unknown> = {};
       try {
         parsed = (parseYaml(fmText) as Record<string, unknown>) ?? {};
@@ -281,14 +271,19 @@ async function applyWrite(
       }
       const merged = { ...parsed, ...change.patch! };
       const newFm = stringifyYaml(merged).trim();
-      await Deno.writeTextFile(absPath, `---\n${newFm}\n---${body}`);
-      return;
+      return { before, after: `---\n${newFm}\n---${body}` };
     }
   }
 
   // No frontmatter — prepend it
-  const fm = stringifyYaml(change.patch!).trim();
-  await Deno.writeTextFile(absPath, `---\n${fm}\n---\n\n${existing}`);
+  return { before, after: `${patch()}\n${before}` };
+}
+
+/** Write `content` to a path below the content directory. */
+async function applyWrite(contentDir: string, path: string, content: string): Promise<void> {
+  const absPath = join(contentDir, path);
+  await Deno.mkdir(absPath.substring(0, absPath.lastIndexOf("/")), { recursive: true });
+  await Deno.writeTextFile(absPath, content);
 }
 
 /** Apply a config key change to config/site.yaml. Returns whether a change was made. */
@@ -355,7 +350,7 @@ export const handler = {
     }
 
     // Permission check
-    const denied = await requirePermission(ctx, "pages.update");
+    const denied = await requirePermission(ctx, "config.update");
     if (denied) return denied;
 
     const { config } = ctx.state.adminContext;
@@ -402,20 +397,6 @@ export const handler = {
         continue;
       }
 
-      if (change.op === "config" || change.op === "plugin.install") {
-        const configDenied = await requirePermission(ctx, "config.update");
-        if (configDenied) {
-          results.push({
-            op: change.op,
-            key: change.key,
-            spec: change.spec,
-            status: "error",
-            errors: ["config and plugin changes require config.update"],
-          });
-          continue;
-        }
-      }
-
       if (
         change.path &&
         ["write", "delete", "frontmatter"].includes(change.op)
@@ -426,7 +407,7 @@ export const handler = {
             op: change.op,
             path: change.path,
             status: "error",
-            errors: ["TSX format requires admin role"],
+            errors: ["TSX and MDX formats require admin role"],
           });
           continue;
         }
@@ -521,10 +502,20 @@ export const handler = {
           results.push({ op: change.op, path: change.path, status: "deleted", errors: [] });
         } else {
           const existed = await Deno.stat(absPath).then(() => true).catch(() => false);
-          await applyWrite(
+          const { before, after } = await contentChange(
             contentDir,
             change as Change & { op: "write" | "frontmatter"; path: string },
           );
+          if (requireTrustedHtmlWrite(ctx, change.path!, before, after)) {
+            results.push({
+              op: change.op,
+              path: change.path,
+              status: "error",
+              errors: ["trusted_html (or unreadable frontmatter) requires admin role"],
+            });
+            continue;
+          }
+          await applyWrite(contentDir, change.path!, after);
           const sourcePath = change.path ?? "";
           const title = change.op === "frontmatter" ? change.patch?.title : undefined;
           announcePageEvent(

@@ -379,27 +379,25 @@ Deno.test("dev/apply: plugin.install rejects invalid spec format", async () => {
   assertEquals(results[0].errors.some((e: string) => e.includes("jsr:")), true);
 });
 
-Deno.test("dev/apply: pages.update alone cannot config or install plugins", async () => {
-  const res = await callApply(
-    {
-      dry_run: true,
-      changes: [
-        { op: "write", path: "content/hello.md", content: "---\ntitle: Hi\n---" },
-        { op: "config", key: "admin.path", value: "/cms" },
-        { op: "plugin.install", spec: "jsr:@dune/blog@1.0.0" },
-      ],
-    },
-    ["pages.update"],
-  );
-  const results = res.results as { op: string; status: string; errors: string[] }[];
-  assertEquals(results[0].op, "write");
-  assertEquals(results[0].errors, []);
-  assertEquals(results[1].status, "error");
-  assertEquals(results[1].errors.some((e) => e.includes("config.update")), true);
-  assertEquals(results[2].status, "error");
-  assertEquals(results[2].errors.some((e) => e.includes("config.update")), true);
-  const summary = res.summary as { total: number; valid: number; errors: number };
-  assertEquals(summary.total, 3);
-  assertEquals(summary.valid, 1);
-  assertEquals(summary.errors, 2);
+Deno.test("dev/apply: needs config.update for every op", async () => {
+  for (
+    const change of [
+      { op: "write", path: "hello.md", content: "---\ntitle: Hi\n---" },
+      { op: "write", path: "13.code/page.frontmatter.yaml", content: "title: x\n" },
+      { op: "write", path: "13.code/data.json", content: "{}" },
+      { op: "frontmatter", path: "hello.md", patch: { title: "x" } },
+      { op: "delete", path: "13.code/data.json" },
+      { op: "config", path: "", key: "admin.path", value: "/cms" },
+      { op: "plugin.install", path: "", spec: "jsr:@dune/blog@1.0.0" },
+    ]
+  ) {
+    const res = await callApply({ dry_run: true, changes: [change] }, [
+      "pages.read",
+      "pages.create",
+      "pages.update",
+      "pages.delete",
+    ]);
+    assertExists(res.error, change.op);
+    assertEquals(res.results, undefined, change.op);
+  }
 });

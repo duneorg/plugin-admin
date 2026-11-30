@@ -15,10 +15,13 @@ import {
   json,
   requireOwnedPage,
   requirePermission,
+  requireTrustedHtmlPage,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   serverError,
   validatePagePath,
 } from "../../_utils.ts";
+import { stringify as stringifyYaml } from "@std/yaml";
 import type { FreshContext } from "fresh";
 
 export const handler = {
@@ -66,6 +69,13 @@ export const handler = {
         content?: string;
         frontmatter?: Record<string, unknown>;
       };
+      // A draft is publishable and previewable: hold it to the same rule as the page.
+      const draftSource = `---\n${stringifyYaml(body.frontmatter ?? {}).trimEnd()}\n---\n\n${
+        body.content ?? ""
+      }`;
+      const trustDenied = await requireTrustedHtmlPage(ctx, pagePath) ??
+        requireTrustedHtmlWrite(ctx, pagePath, draftSource);
+      if (trustDenied) return trustDenied;
       const draft = await staging.upsert({
         sourcePath: pagePath,
         content: body.content ?? "",

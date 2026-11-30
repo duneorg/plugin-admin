@@ -12,6 +12,7 @@ import type { AdminState } from "../../../types.ts";
 import {
   checkPermission,
   requireOwnedPage,
+  requireTrustedHtmlPage,
   requireTsxWrite,
   validatePagePath,
   websocketOriginCheck,
@@ -49,6 +50,8 @@ export const handler = {
     if (tsxDenied) return tsxDenied;
     const ownerDenied = await requireOwnedPage(ctx, sourcePath);
     if (ownerDenied) return ownerDenied;
+    const trustDenied = await requireTrustedHtmlPage(ctx, sourcePath);
+    if (trustDenied) return trustDenied;
 
     return contentEditor.wsHandler!(ctx.req, {
       id: authResult.user.id,

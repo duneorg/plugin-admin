@@ -6,6 +6,7 @@ import type { FreshContext } from "fresh";
 import type { AdminPermission, AdminState } from "../../types.ts";
 import { highestValidRole } from "../../auth/role-utils.ts";
 import { csrfTokenMatches, resolveCsrfSecret } from "../../auth/csrf.ts";
+import { skipsSanitizing } from "../../../content-trust.ts";
 
 // json()/serverError()/typed error classes live in ../../http.ts so the
 // public API (public-api.ts) and admin routes share one implementation.
@@ -164,27 +165,78 @@ export function isTsxSource(formatOrPath: string): boolean {
   return formatOrPath === "tsx" || /\.tsx$/i.test(formatOrPath);
 }
 
+/** Whether the signed-in user holds a role in `allowed` (default: admin). */
+function holdsContentRole(ctx: FreshContext<AdminState>, allowed: unknown): boolean {
+  const roles: string[] = Array.isArray(allowed) ? allowed : ["admin"];
+  return (ctx.state.auth?.user?.roles ?? []).some((r) => roles.includes(r));
+}
+
+/** `system.content`, including the keys newer than the plugin contract. */
+function contentSettings(ctx: FreshContext<AdminState>): Record<string, unknown> {
+  return ctx.state.adminContext.config.system.content as unknown as Record<string, unknown>;
+}
+
 /**
- * TSX pages execute server-side Deno. Create already consults
- * `system.content.allowTsxFormat` (default: admin only). Every other write
- * path must use this helper so an author/editor cannot rewrite an existing
- * TSX page via PUT, restore, staging, collab, or translate.
+ * Gate for pages whose source runs on the server: TSX
+ * (`system.content.allow_tsx_format`) and MDX
+ * (`system.content.allow_mdx_format`), both admin only by default. Every route
+ * that creates or changes page source calls it.
  */
 export function requireTsxWrite(
   ctx: FreshContext<AdminState>,
   formatOrPath: string,
 ): Response | null {
-  if (!isTsxSource(formatOrPath)) return null;
-  const allowedRoles: string[] = ctx.state.adminContext.config.system.content.allow_tsx_format ??
-    ["admin"];
-  const userRoles = ctx.state.auth?.user?.roles ?? [];
-  if (allowedRoles.length === 0 || !userRoles.some((r) => allowedRoles.includes(r))) {
+  if (isTsxSource(formatOrPath)) {
+    if (holdsContentRole(ctx, contentSettings(ctx).allow_tsx_format)) return null;
     return json({
       error:
         "TSX format requires admin role. TSX pages execute server-side code and must be edited by trusted authors.",
     }, 403);
   }
+  if (formatOrPath === "mdx" || /\.mdx$/i.test(formatOrPath)) {
+    if (holdsContentRole(ctx, contentSettings(ctx).allow_mdx_format)) return null;
+    return json({
+      error:
+        "MDX format requires admin role. MDX pages execute server-side code and must be edited by trusted authors.",
+    }, 403);
+  }
   return null;
+}
+
+/**
+ * Gate for pages served without HTML sanitizing. Pass every version of the file
+ * the request involves (what is there now and what would be written); if any
+ * sets `trusted_html`, or cannot be read, the user needs a role in
+ * `system.content.allow_trusted_html` (default: admin).
+ */
+export function requireTrustedHtmlWrite(
+  ctx: FreshContext<AdminState>,
+  sourcePath: string,
+  ...versions: Array<string | undefined>
+): Response | null {
+  if (!/\.mdx?$/i.test(sourcePath)) return null;
+  if (!versions.some((raw) => raw !== undefined && skipsSanitizing(raw))) return null;
+  if (holdsContentRole(ctx, contentSettings(ctx).allow_trusted_html)) return null;
+  return json({
+    error: "Pages with trusted_html (or unreadable frontmatter) require admin role.",
+  }, 403);
+}
+
+/** {@link requireTrustedHtmlWrite} for the file as it is on disk (live editing sessions). */
+export async function requireTrustedHtmlPage(
+  ctx: FreshContext<AdminState>,
+  sourcePath: string,
+): Promise<Response | null> {
+  const { storage, config } = ctx.state.adminContext;
+  let raw: string;
+  try {
+    raw = new TextDecoder().decode(
+      await storage.read(`${config.system.content.dir}/${sourcePath}`),
+    );
+  } catch {
+    return null; // no such file: the session handler refuses it
+  }
+  return requireTrustedHtmlWrite(ctx, sourcePath, raw);
 }
 
 /** Frontmatter key stamped on create — stable user id, not display name. */

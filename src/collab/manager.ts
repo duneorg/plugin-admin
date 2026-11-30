@@ -10,6 +10,7 @@
  *   - Presence broadcasts on join / leave / cursor move
  */
 
+import { skipsSanitizing } from "../content-trust.ts";
 import { join } from "@std/path";
 import type {
   ClientMsg,
@@ -187,6 +188,12 @@ export function createCollabManager(options: CollabManagerOptions): CollabManage
     }
 
     const updated = spliceBody(raw, session.content);
+    // A live session edits the body. It must never turn sanitizing off, which a
+    // file without a recognised frontmatter header would otherwise allow.
+    if (skipsSanitizing(updated) && !skipsSanitizing(raw)) {
+      console.warn(`[collab] auto-save refused for ${session.docId}: would disable sanitizing`);
+      return;
+    }
     try {
       await storage.write(filePath, updated);
     } catch (err) {
@@ -522,6 +529,14 @@ export function createCollabManager(options: CollabManagerOptions): CollabManage
             socket.send(
               JSON.stringify({ type: "error", code: "BAD_MESSAGE", message: "Invalid JSON" }),
             );
+          } catch { /* ignore */ }
+          return;
+        }
+
+        // Authorization was decided for the document of this connection only.
+        if (msg.type === "join" && msg.docId !== docId) {
+          try {
+            socket.close(1008, "One document per connection");
           } catch { /* ignore */ }
           return;
         }

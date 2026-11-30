@@ -10,6 +10,7 @@ import {
   json,
   requireOwnedPage,
   requirePermission,
+  requireTrustedHtmlWrite,
   requireTsxWrite,
   serverError,
   validatePagePath,
@@ -71,6 +72,9 @@ export const handler = {
       const fmYaml = stringifyYaml(draft.frontmatter as Record<string, unknown>).trimEnd();
       const fullContent = `---\n${fmYaml}\n---\n\n${draft.content}`;
 
+      const before = new TextDecoder().decode(await storage.read(filePath));
+      const trustDenied = requireTrustedHtmlWrite(ctx, filePath, before, fullContent);
+      if (trustDenied) return trustDenied;
       await storage.write(filePath, new TextEncoder().encode(fullContent));
 
       if (hist) {
