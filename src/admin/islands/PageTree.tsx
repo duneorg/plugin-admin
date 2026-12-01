@@ -3,6 +3,7 @@
 
 import type { h } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { newPagePath } from "../page-paths.ts";
 
 interface PageItem {
   route: string;
@@ -166,8 +167,7 @@ export default function PageTree({ pages, initialQuery, prefix }: Props) {
     try {
       const slug = createTitle.trim().toLowerCase()
         .replace(/[^\w\s-]/g, "").replace(/[\s_]+/g, "-").replace(/^-+|-+$/g, "") || "page";
-      const parentPath = createParent ? createParent.replace(/^\//, "") : "";
-      const pagePath = parentPath ? `${parentPath}/${slug}` : slug;
+      const pagePath = newPagePath(pages.find((p) => p.sourcePath === createParent), slug);
 
       const apiBase = `${prefix.replace(/\/pages$/, "")}/api`;
       const res = await fetch(`${apiBase}/pages`, {
@@ -361,7 +361,10 @@ export default function PageTree({ pages, initialQuery, prefix }: Props) {
                   onChange={(e) => setCreateParent((e.target as HTMLSelectElement).value)}
                 >
                   <option value="">— Top level —</option>
-                  {pages.map((p) => <option key={p.route} value={p.route}>{p.route}</option>)}
+                  {/* Drafts and modules have no route and cannot be picked. */}
+                  {pages.filter((p) => p.route).map((p) => (
+                    <option key={p.sourcePath} value={p.sourcePath}>{p.route}</option>
+                  ))}
                 </select>
               </div>
               {createError && <p class="form-error">{createError}</p>}
