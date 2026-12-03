@@ -5,6 +5,10 @@ follows [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- **"+ New Page" with a parent page works.** The path was built from the parent's route, so a parent such as `/stories/` gave `stories//slug` and the create was refused as an invalid page path, and a numbered parent folder (`02.blog`) was ignored in favour of a new `blog/` folder. The new page now goes into the parent's own content folder. Pages without a route (drafts, modules) are no longer offered as parents.
+
 ## [5.0.1] — 2026-11-30
 
 Security release. Upgrade together with `@dune/core` 0.37.3 and
